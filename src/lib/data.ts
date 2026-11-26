@@ -202,6 +202,27 @@ export const TESTIMONIALS = [
     project: "Kitchen Fitting",
   },
   {
+    name:    "Fearn Percy",
+    role:    "Homeowner, Nottinghamshire",
+    text:    "Harvey fitted our new kitchen for us! Fantastic workmanship, professional and brilliant at what he does!",
+    rating:  5,
+    project: "Kitchen Fitting",
+  },
+  {
+    name:    "Bex Wilkinson",
+    role:    "Homeowner, Nottinghamshire",
+    text:    "Cannot fault the service I have received - extremely responsive, very professional and would highly recommend. Thank you so much.",
+    rating:  5,
+    project: "Repairs",
+  },
+  {
+    name:    "Barbara Davis",
+    role:    "Homeowner, Nottinghamshire",
+    text:    "Only a small job but what a fantastic service. Would highly recommend this young man.",
+    rating:  5,
+    project: "Floor Repair & Carpet Relay",
+  },
+  {
     name:    "Prash Gor",
     role:    "Homeowner, Nottinghamshire",
     text:    "Harvey always does a great job for us in Alfreton — wood floor and LVT installation, skirting, hanging doors and kitchen fitting. He works hard and cares about getting the perfect finish. Recommended to various people and they've all said the same.",
@@ -246,9 +267,9 @@ export const TESTIMONIALS = [
   {
     name:    "Ryan Needham",
     role:    "Homeowner, Nottinghamshire",
-    text:    "Had all my internal doors fitted — did a great job! Excellent service and reasonably priced.",
+    text:    "Had all my internal doors fitted — did a great job! Also just fitted new kitchen worktops. Excellent service and reasonably priced — highly recommended.",
     rating:  5,
-    project: "Internal Doors",
+    project: "Internal Doors & Kitchen Worktops",
   },
   {
     name:    "Maisy Smith",
