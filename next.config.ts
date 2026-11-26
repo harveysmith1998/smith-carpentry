@@ -15,6 +15,7 @@ const nextConfig: NextConfig = {
     return [
       { source: '/q/:id', destination: '/quote.html' },
       { source: '/i/:id', destination: '/invoice.html' },
+      { source: '/r/:id', destination: '/quote.html' },
     ];
   },
   async headers() {
@@ -22,7 +23,7 @@ const nextConfig: NextConfig = {
       { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
       { key: 'Referrer-Policy', value: 'no-referrer' },
     ];
-    return ['/q/:id', '/i/:id', '/quote.html', '/invoice.html'].map((source) => ({
+    return ['/q/:id', '/i/:id', '/r/:id', '/quote.html', '/invoice.html'].map((source) => ({
       source,
       headers: privatePage,
     }));
