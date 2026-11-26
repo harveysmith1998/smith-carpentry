@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { kvGet, kvMGet, kvSet, ns, requireOwner } from '@/lib/sc-store';
 
 // Online copies of quotes and invoices, shared with customers by a private link
-// (/q/<id> and /i/<id>). Records when the link is viewed and when a quote is accepted.
+// (/q/<id>, /i/<id> and the deposit receipt /r/<id>). Records when the link is viewed,
+// when a quote is accepted and when Harvey marks its deposit as paid.
 
 type DocType = 'quote' | 'invoice';
 type Accepted = { at: number; name: string; total: string };
+type Deposit = { amount: number; date: string; at: number };
 type Doc = {
   type: DocType;
   data: Record<string, unknown>;
@@ -13,6 +15,7 @@ type Doc = {
   updated: number;
   views: number[];
   accepted: Accepted | null;
+  deposit?: Deposit | null;
 };
 
 const ID_RE = /^[A-Za-z0-9]{12,32}$/;
@@ -41,6 +44,7 @@ export async function GET(req: NextRequest) {
         firstViewed: d.views[0] ?? null,
         lastViewed: d.views[d.views.length - 1] ?? null,
         accepted: d.accepted,
+        deposit: d.deposit ?? null,
       };
     });
     return NextResponse.json({ statuses }, noStore);
@@ -50,13 +54,17 @@ export async function GET(req: NextRequest) {
   if (!ID_RE.test(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const doc = await kvGet<Doc>(docKey(id));
   if (!doc) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  return NextResponse.json({ type: doc.type, data: doc.data, accepted: doc.accepted }, noStore);
+  return NextResponse.json(
+    { type: doc.type, data: doc.data, accepted: doc.accepted, deposit: doc.deposit ?? null },
+    noStore,
+  );
 }
 
 // POST /api/docs
 //   { action: 'save', id, type, data }  owner: create or update an online copy
 //   { action: 'view', id }              customer: record that the link was opened
 //   { action: 'accept', id, name }      customer: accept a quote
+//   { action: 'deposit', id, amount, date }  owner: mark a quote's deposit as paid (amount null clears it)
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const id = typeof body?.id === 'string' ? body.id : '';
@@ -86,6 +94,7 @@ export async function POST(req: NextRequest) {
       updated: now,
       views: existing?.views ?? [],
       accepted: existing?.accepted ?? null,
+      deposit: existing?.deposit ?? null,
     };
     await kvSet(key, doc);
     return NextResponse.json({ ok: true });
@@ -111,6 +120,24 @@ export async function POST(req: NextRequest) {
     doc.accepted = { at: now, name, total: String(doc.data.total ?? '') };
     await kvSet(key, doc);
     return NextResponse.json({ accepted: doc.accepted });
+  }
+
+  if (body.action === 'deposit') {
+    const denied = await requireOwner(req);
+    if (denied) return denied;
+    if (doc.type !== 'quote') return NextResponse.json({ error: 'Only quotes take deposits' }, { status: 400 });
+    if (body.amount === null) {
+      doc.deposit = null;
+    } else {
+      const amount = Number(body.amount);
+      const date = typeof body.date === 'string' ? body.date : '';
+      if (!(amount > 0 && amount < 1_000_000) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ error: 'Invalid deposit' }, { status: 400 });
+      }
+      doc.deposit = { amount: Math.round(amount * 100) / 100, date, at: now };
+    }
+    await kvSet(key, doc);
+    return NextResponse.json({ deposit: doc.deposit });
   }
 
   return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
