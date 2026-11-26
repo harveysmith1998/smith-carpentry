@@ -255,7 +255,7 @@
 
   function linkFor(type, id) {
     var base = /(^|\.)smithcarpentry\.uk$/.test(host) ? 'https://www.smithcarpentry.uk' : location.origin;
-    return base + (type === 'quote' ? '/q/' : '/i/') + id;
+    return base + ({ quote: '/q/', invoice: '/i/', receipt: '/r/' }[type] || '/q/') + id;
   }
 
   function publish(type, id, data) {
@@ -273,6 +273,12 @@
   function fetchDoc(id) { return api('/api/docs?id=' + encodeURIComponent(id)); }
 
   function accept(id, name) { return api('/api/docs', { body: { action: 'accept', id: id, name: name } }); }
+
+  function recordDeposit(id, amount, date) {
+    if (!ONLINE || !getKey()) return Promise.resolve(false);
+    return api('/api/docs', { owner: true, body: { action: 'deposit', id: id, amount: amount, date: date } })
+      .then(function () { return true; }, function () { return false; });
+  }
 
   // Count a view once the page has been on screen for 3 seconds. Ignores link scanners
   // and Harvey opening his own links on a device that has the passcode.
@@ -302,13 +308,20 @@
 
   function statusHtml(s) {
     if (!s) return '';
+    var html;
     if (s.accepted) {
-      return '<span style="color:#22c55e;font-weight:700">✅ Accepted ' + when(s.accepted.at) + ' by ' + esc(s.accepted.name) + '</span>';
+      html = '<span style="color:#22c55e;font-weight:700">✅ Accepted ' + when(s.accepted.at) + ' by ' + esc(s.accepted.name) + '</span>';
+    } else if (s.views) {
+      html = '<span style="color:#22d3d3">👁 Viewed ' + (s.views > 1 ? s.views + '× · last ' : '') + when(s.lastViewed) + '</span>';
+    } else {
+      html = '<span style="color:#8b9292">Not viewed yet</span>';
     }
-    if (s.views) {
-      return '<span style="color:#22d3d3">👁 Viewed ' + (s.views > 1 ? s.views + '× · last ' : '') + when(s.lastViewed) + '</span>';
+    if (s.deposit) {
+      var d = s.deposit.date.split('-');
+      html += '<br><span style="color:#eab308;font-weight:700">💷 Deposit £' + Number(s.deposit.amount).toFixed(2) +
+        ' paid ' + d[2] + '/' + d[1] + '</span>';
     }
-    return '<span style="color:#8b9292">Not viewed yet</span>';
+    return html;
   }
 
   /** Fills every `.log-status[data-doc]` element on the page with its latest status. */
@@ -343,6 +356,7 @@
     publish: publish,
     fetchDoc: fetchDoc,
     accept: accept,
+    recordDeposit: recordDeposit,
     recordView: recordView,
     fillStatuses: fillStatuses,
     copyLink: copyLink

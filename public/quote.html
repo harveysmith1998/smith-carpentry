@@ -9,7 +9,10 @@
 <title>Smith Carpentry — Quotation</title>
 <script>
   // Customer view: /q/<id> shows the quote read-only, in the same layout as the PDF
-  var VIEW_ID = (location.pathname.match(/^\/q\/([A-Za-z0-9]{12,32})\/?$/) || [])[1] || null;
+  // Deposit receipt: /r/<id> shows a receipt for the same quote
+  var VIEW_MATCH = location.pathname.match(/^\/(q|r)\/([A-Za-z0-9]{12,32})\/?$/);
+  var VIEW_ID = VIEW_MATCH ? VIEW_MATCH[2] : null;
+  var VIEW_RECEIPT = !!VIEW_MATCH && VIEW_MATCH[1] === 'r';
   if (VIEW_ID) document.documentElement.classList.add('customer-view');
 </script>
 <script src="/sc-cloud.js"></script>
@@ -443,6 +446,18 @@ td.del-cell { width: 32px; text-align: center; }
   .cv-error { padding: 40px 20px; text-align: center; font-size: 15px; line-height: 1.7; color: #111; }
   .cv-error a { color: #009090; }
   @media print { .customer-bar, .accept-overlay { display: none !important; } }
+
+  /* Log: deposit button */
+  .log-dep-btn { color: #eab308; border-color: #eab308; margin-left: 0; }
+
+  /* Deposit receipt (/r/<id>) */
+  .rc-text { font-size: 14px; line-height: 1.5; white-space: pre-wrap; color: var(--text); }
+  .rc-amount { background: var(--card2); border-bottom: 1px solid var(--line); border-left: 3px solid var(--teal); padding: 14px 16px; }
+  .rc-big { font-size: 26px; font-weight: 800; color: var(--teal); font-family: "Courier New", monospace; margin: 2px 0; }
+  .rc-method { font-size: 12px; color: var(--muted); }
+  .rc-terms { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; line-height: 1.65; color: var(--muted); page-break-inside: avoid; }
+  .rc-terms > strong { font-size: 12px; display: block; margin-bottom: 8px; color: var(--text); }
+  .rc-terms p { margin: 0 0 6px; }
 
   /* Log export / import */
   .log-tools { display: flex; gap: 2px; align-items: center; }
@@ -896,6 +911,7 @@ function logCurrentQuote() {
   // Online copy: keep the same link when a quote is re-saved
   const prevDocId = existing >= 0 ? log[existing].docId : null;
   if (prevDocId) entry.docId = prevDocId;
+  if (existing >= 0 && log[existing].depositReceived) entry.depositReceived = log[existing].depositReceived;
   else if (window.SC && SC.hasKey()) entry.docId = SC.newId();
   if (existing >= 0) log[existing] = entry; else log.unshift(entry);
   saveLog(log);
@@ -924,6 +940,7 @@ function renderLog() {
       <div class="log-right">
         <div class="log-total">${escHtml(e.total || '')}</div>
         <button onclick="loadQuote(${i})" style="margin-top:4px;background:var(--teal);color:#0a1010;border:none;border-radius:5px;padding:4px 10px;font-size:11px;font-weight:800;font-family:inherit;cursor:pointer;letter-spacing:0.05em">LOAD</button>${e.docId ? `<button class="log-link-btn" onclick="SC.copyLink('quote','${escHtml(e.docId)}',this)">LINK</button>` : ''}
+        ${e.docId ? `<br><button class="log-link-btn log-dep-btn" onclick="${e.depositReceived ? 'resendReceipt' : 'markDepositPaid'}(${i})">${e.depositReceived ? 'RECEIPT' : 'DEPOSIT PAID'}</button>` : ''}
       </div>
     </div>`).join('');
   if (window.SC) SC.fillStatuses();
@@ -1038,6 +1055,80 @@ function clearAll() {
   autoResizeDesc(document.getElementById('notes'));
 }
 
+// ---- Deposit paid: record it online and email the customer their receipt ----
+function quoteTotal(e) {
+  return parseFloat(String(e.total || '').replace(/[£,]/g, '')) || 0;
+}
+
+function suggestedDeposit(e) {
+  if (!e.deposit || !e.deposit.on) return null;
+  const val = parseFloat(e.deposit.val) || 0;
+  return e.deposit.type === 'fixed' ? val : quoteTotal(e) * val / 100;
+}
+
+function openReceiptEmail(e, amount, date) {
+  const first = (e.client || '').trim().split(' ')[0] || 'there';
+  const balance = Math.max(0, quoteTotal(e) - amount);
+  const body = `Hi ${first},
+
+Thank you — I've received your deposit of ${money(amount)} for quotation ${e.ref}, paid on ${fmtDisplay(date)}. Your start date is now secured.
+
+You can view and download your deposit receipt here:
+${SC.linkFor('receipt', e.docId)}
+
+The remaining balance of ${money(balance)} is due on completion of the works, in line with the Terms & Conditions on your quotation.
+
+Kind regards,
+Harvey Smith
+Smith Carpentry
+07462 918476
+smithcarpentryltd@outlook.com`;
+  const a = document.createElement('a');
+  a.href = 'mailto:' + encodeURIComponent(e.clientEmail) +
+    '?subject=' + encodeURIComponent('Deposit receipt — ' + e.ref + ' — Smith Carpentry') +
+    '&body=' + encodeURIComponent(body);
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function markDepositPaid(i) {
+  const e = getLog()[i];
+  if (!e) return;
+  if (!window.SC || !SC.hasKey()) { alert('Open the website version and enter your passcode to record deposits.'); return; }
+  if (!e.clientEmail) { alert('Add the client email to ' + e.ref + ' first: press LOAD, enter their email, then Save as PDF.'); return; }
+  const suggested = suggestedDeposit(e);
+  const input = prompt('Deposit received for ' + e.ref + (e.client ? ' (' + e.client + ')' : '') + ' — amount in £:',
+    suggested != null ? suggested.toFixed(2) : '');
+  if (input === null) return;
+  const amount = parseFloat(String(input).replace(/[£,\s]/g, ''));
+  if (!(amount > 0)) { alert('Please enter the amount received, e.g. 270.00'); return; }
+  const date = fmt(new Date());
+
+  openReceiptEmail(e, amount, date);
+  const log = getLog();
+  const idx = log.findIndex(x => x.ref === e.ref);
+  if (idx >= 0) {
+    log[idx].depositReceived = { amount: amount, date: date };
+    log[idx].ts = Date.now();
+    saveLog(log);
+  }
+  renderLog();
+  SC.recordDeposit(e.docId, amount, date).then(ok => {
+    if (!ok) alert("Your email is ready, but the deposit couldn't be saved online, so the receipt link won't work yet. Check your connection and press RECEIPT to try again.");
+    else renderLog();
+  });
+}
+
+function resendReceipt(i) {
+  const e = getLog()[i];
+  if (!e || !e.depositReceived) return;
+  if (!e.clientEmail) { alert('Add the client email to ' + e.ref + ' first: press LOAD, enter their email, then Save as PDF.'); return; }
+  openReceiptEmail(e, e.depositReceived.amount, e.depositReceived.date);
+  // Makes sure the online receipt exists (e.g. if saving failed the first time)
+  if (window.SC && SC.hasKey()) SC.recordDeposit(e.docId, e.depositReceived.amount, e.depositReceived.date);
+}
+
 // ---- Customer view (/q/<id>) ----
 let viewDoc = null;
 
@@ -1054,6 +1145,7 @@ function initCustomerView() {
     viewDoc = res;
     fillQuote(res.data);
     recalc();
+    if (VIEW_RECEIPT) { renderReceipt(); return; }
     document.querySelectorAll('#tab-quote input, #tab-quote textarea, #tab-quote select').forEach(el => {
       el.readOnly = true;
       el.tabIndex = -1;
@@ -1075,9 +1167,23 @@ function renderCustomerStatus() {
   const st  = document.getElementById('cb-status');
   const btn = document.getElementById('cb-accept');
   const acc = viewDoc.accepted;
+  const dep = viewDoc.deposit;
+  if (dep) {
+    document.querySelector('.dp-amount').textContent =
+      'Deposit of ' + money(dep.amount) + ' received on ' + fmtDisplay(dep.date) + ' — thank you.';
+    document.querySelector('.dp-bank').style.display = 'none';
+    document.getElementById('deposit-pay').style.display = '';
+  }
+  const depText = dep ? 'Deposit received ' + fmtDisplay(dep.date) : '';
   if (acc) {
     st.className = 'cb-status accepted';
-    st.textContent = '✓ Accepted on ' + fmtDisplay(fmt(new Date(acc.at))) + ' by ' + acc.name;
+    st.textContent = '✓ Accepted on ' + fmtDisplay(fmt(new Date(acc.at))) + ' by ' + acc.name + (dep ? ' · ' + depText : '');
+    btn.style.display = 'none';
+    return;
+  }
+  if (dep) {
+    st.className = 'cb-status accepted';
+    st.textContent = '✓ ' + depText;
     btn.style.display = 'none';
     return;
   }
@@ -1090,8 +1196,57 @@ function renderCustomerStatus() {
   st.textContent = valid ? 'This quote is valid until ' + fmtDisplay(valid) : '';
 }
 
+let receiptTitle = '';
+
+function renderReceipt() {
+  const d = viewDoc.data;
+  const dep = viewDoc.deposit;
+  if (!dep) {
+    showViewError('No deposit has been recorded for this quote yet. Please contact Harvey on <a href="tel:07462918476">07462 918476</a>.');
+    return;
+  }
+  const total = parseFloat(String(d.total || '').replace(/[£,]/g, '')) || 0;
+  // The relevant clauses, taken from the quotation's own Terms & Conditions
+  const terms = Array.from(document.querySelectorAll('.tc-block p'))
+    .filter(p => /^(Deposit|Materials|Cancellation)/.test(p.textContent.trim()))
+    .map(p => p.outerHTML).join('');
+  const footer = document.querySelector('.doc-footer').outerHTML;
+  receiptTitle = pdfName() + ' Deposit Receipt'; // before the quote fields are replaced
+  document.querySelector('.quote-tag .label').textContent = 'Deposit Receipt';
+  document.getElementById('tab-quote').innerHTML = `
+    <div class="meta-grid">
+      <div class="meta-cell">
+        <div class="lbl">Received From</div>
+        <div class="rc-text">${escHtml(d.clientFull || d.client || '')}</div>
+      </div>
+      <div class="meta-cell">
+        <div class="lbl">Quote Reference</div>
+        <div class="rc-text">${escHtml(d.ref || '')}</div>
+        <div class="lbl" style="margin-top:10px">Date Received</div>
+        <div class="rc-text">${fmtDisplay(dep.date)}</div>
+      </div>
+    </div>
+    <div class="rc-amount">
+      <div class="lbl">Deposit Received</div>
+      <div class="rc-big">${money(dep.amount)}</div>
+      <div class="rc-method">Paid by bank transfer — thank you</div>
+    </div>
+    <div class="totals-block">
+      <div class="totals-row"><span class="t-lbl">Quotation total</span><span class="t-val">${money(total)}</span></div>
+      <div class="totals-row"><span class="t-lbl">Deposit received</span><span class="t-val">−${money(dep.amount)}</span></div>
+      <div class="totals-row grand"><span class="t-lbl">Balance on completion</span><span class="t-val">${money(Math.max(0, total - dep.amount))}</span></div>
+    </div>
+    <div class="rc-terms"><strong>Terms &amp; Conditions — from your quotation</strong>${terms}</div>
+    ${footer}`;
+  document.title = receiptTitle;
+  document.getElementById('cb-accept').style.display = 'none';
+  const st = document.getElementById('cb-status');
+  st.className = 'cb-status accepted';
+  st.textContent = '✓ Deposit of ' + money(dep.amount) + ' received on ' + fmtDisplay(dep.date);
+}
+
 function customerDownload() {
-  document.title = pdfName();
+  document.title = VIEW_RECEIPT ? receiptTitle : pdfName();
   window.print();
 }
 
