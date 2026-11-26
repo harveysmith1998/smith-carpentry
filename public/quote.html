@@ -1176,7 +1176,7 @@ function showAcceptThanks() {
   autoResize(notesEl);
 
   if (window.SC) {
-    SC.startOwner();
+    SC.startOwner({ log: 'sc_quote_log', openLog: function() { showTab('log'); } });
     window.addEventListener('sc-unlocked', function() {
       if (document.getElementById('tab-log').classList.contains('active')) renderLog();
     });

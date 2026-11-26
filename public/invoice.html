@@ -879,7 +879,7 @@ Sort Code: 55-61-17</textarea>
   } else {
     setDefaults();
     if (window.SC) {
-      SC.startOwner();
+      SC.startOwner({ log: 'sc_invoice_log', openLog: function() { showTab('log'); } });
       window.addEventListener('sc-unlocked', function() {
         if (document.getElementById('tab-log').classList.contains('active')) renderLog();
       });

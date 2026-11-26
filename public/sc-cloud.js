@@ -44,7 +44,7 @@
       .then(function (ok) {
         asking = null;
         if (ok) {
-          LOG_KEYS.forEach(syncKey);
+          Promise.all(LOG_KEYS.map(syncKey)).then(function () { refreshActivity(true); });
           window.dispatchEvent(new Event('sc-unlocked'));
         }
         return ok;
@@ -148,9 +148,14 @@
     }).catch(function () {});
   }
 
-  /** Harvey's pages: sync logs (asking for the passcode the first time). */
-  function startOwner() {
+  /** Harvey's pages: sync logs (asking for the passcode the first time) and show new activity.
+   *  opts: { log: 'sc_quote_log' | 'sc_invoice_log', openLog: function } */
+  function startOwner(opts) {
     if (!ONLINE) return;
+    activity = opts || null;
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') refreshActivity(false);
+    });
     localStorage.setItem = function (key, value) {
       origSetItem(key, value);
       if (LOG_KEYS.indexOf(key) >= 0) syncKey(key);
@@ -161,10 +166,80 @@
         api('/api/sync', { owner: true, body: { key: key, data: [] } }).catch(function () {});
       }
     };
-    if (getKey()) { LOG_KEYS.forEach(syncKey); return; }
+    if (getKey()) {
+      Promise.all(LOG_KEYS.map(syncKey)).then(function () { refreshActivity(true); });
+      return;
+    }
     var later = false;
     try { later = sessionStorage.getItem('sc_pass_later') === '1'; } catch (e) {}
     if (!later) askPasscode();
+  }
+
+  // ---- "Since you last looked" banner ----
+  // Compares each online quote/invoice's views and acceptance with what this device last saw.
+
+  var activity = null;
+  var lastActivityCheck = 0;
+
+  function refreshActivity(force) {
+    if (!activity || !getKey()) return;
+    var now = Date.now();
+    if (!force && now - lastActivityCheck < 60 * 1000) return;
+    lastActivityCheck = now;
+    syncKey(activity.log).then(checkActivity);
+  }
+
+  function checkActivity() {
+    var entries = readLocal(activity.log).filter(function (e) { return e && e.docId; });
+    if (!entries.length) return;
+    var seenKey = 'sc_seen_' + activity.log;
+    var seen = {};
+    try { seen = JSON.parse(localStorage.getItem(seenKey) || '{}'); } catch (e) {}
+    status(entries.map(function (e) { return e.docId; })).then(function (st) {
+      var events = [];
+      entries.forEach(function (e) {
+        var s = st[e.docId];
+        if (!s) return;
+        var before = seen[e.docId] || { views: 0, accepted: false };
+        if (s.accepted && !before.accepted) {
+          events.push({ at: s.accepted.at, html: '✅ <b>' + esc(s.accepted.name) + '</b> accepted ' + esc(e.ref) +
+            ' <span style="color:#8b9292">· ' + when(s.accepted.at) + '</span>' });
+        } else if (s.views > before.views) {
+          var n = s.views - before.views;
+          events.push({ at: s.lastViewed, html: '👁 <b>' + esc(e.client || 'Customer') + '</b> viewed ' + esc(e.ref) +
+            (n > 1 ? ' (' + n + ' times)' : '') + ' <span style="color:#8b9292">· ' + when(s.lastViewed) + '</span>' });
+        }
+        seen[e.docId] = { views: s.views, accepted: !!s.accepted };
+      });
+      try { origSetItem(seenKey, JSON.stringify(seen)); } catch (err) {}
+      if (events.length) showActivity(events.sort(function (a, b) { return b.at - a.at; }));
+    });
+  }
+
+  function showActivity(events) {
+    var old = document.getElementById('sc-activity');
+    if (old) old.remove();
+    var shown = events.slice(0, 6);
+    var box = document.createElement('div');
+    box.id = 'sc-activity';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:440px;' +
+      'background:#15191a;border:1.5px solid #22d3d3;border-radius:12px;padding:14px 16px;z-index:2500;color:#f2f2ef;' +
+      'font-family:"Helvetica Neue",Arial,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+    box.innerHTML =
+      '<div style="color:#22d3d3;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px">Since you last looked</div>' +
+      shown.map(function (ev) { return '<div style="font-size:13px;line-height:1.5;padding:3px 0">' + ev.html + '</div>'; }).join('') +
+      (events.length > shown.length ? '<div style="font-size:12px;color:#8b9292;padding-top:3px">+ ' + (events.length - shown.length) + ' more in the log</div>' : '') +
+      '<div style="display:flex;gap:10px;margin-top:12px">' +
+        '<button type="button" data-open style="flex:1;background:#22d3d3;color:#0a1010;border:none;border-radius:8px;padding:10px;font-size:12px;font-weight:800;font-family:inherit;letter-spacing:.06em;text-transform:uppercase;cursor:pointer">Open log</button>' +
+        '<button type="button" data-close style="flex:1;background:transparent;border:1.5px solid #8b9292;color:#8b9292;border-radius:8px;padding:10px;font-size:12px;font-family:inherit;cursor:pointer">Dismiss</button>' +
+      '</div>';
+    box.querySelector('[data-close]').onclick = function () { box.remove(); };
+    box.querySelector('[data-open]').onclick = function () {
+      box.remove();
+      if (activity && typeof activity.openLog === 'function') activity.openLog();
+    };
+    document.body.appendChild(box);
   }
 
   // ---- Online documents ----
