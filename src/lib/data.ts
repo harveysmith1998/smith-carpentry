@@ -195,6 +195,13 @@ export const TESTIMONIALS = [
     project: "Kitchen Redesign & Understairs Storage",
   },
   {
+    name:    "Ryan Hallam",
+    role:    "Homeowner, Nottinghamshire",
+    text:    "Harvey fitted our new kitchen and it's perfect. The work is spot on and he was great to deal with from start to finish. I'd highly recommend him anyone.",
+    rating:  5,
+    project: "Kitchen Fitting",
+  },
+  {
     name:    "Prash Gor",
     role:    "Homeowner, Nottinghamshire",
     text:    "Harvey always does a great job for us in Alfreton — wood floor and LVT installation, skirting, hanging doors and kitchen fitting. He works hard and cares about getting the perfect finish. Recommended to various people and they've all said the same.",
